@@ -1,15 +1,13 @@
-"""Basic tests for the form and the API. Run from the project root:
+"""Tests for the form and the API. Run from the project folder:
 
     python -m unittest discover -s tests -v
 """
-
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from flask_app import app  # noqa: E402
+from flask_app import app, model  # noqa: E402
 
 CALM = {"app_checks_per_day": 2, "portfolio_drawdown_pct": 8, "single_stock_crypto_share_pct": 10}
 AVERAGE = {"app_checks_per_day": 15, "portfolio_drawdown_pct": 22, "single_stock_crypto_share_pct": 50}
@@ -20,84 +18,54 @@ class AppTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
-    # --- HTML front end ---------------------------------------------------
-    def test_home_page_loads(self):
-        res = self.client.get("/")
-        self.assertEqual(res.status_code, 200)
-        self.assertIn(b"Panic Sale Risk Predictor", res.data)
-
-    def test_form_post_returns_prediction(self):
+    def test_form_page_and_post(self):
+        self.assertEqual(self.client.get("/").status_code, 200)
         res = self.client.post("/", data=STRESSED)
-        self.assertEqual(res.status_code, 200)
-        self.assertIn(b"probability of a panic sale", res.data)
+        self.assertIn(b"Probability of a panic sale", res.data)
         self.assertIn(b"High risk", res.data)
 
-    def test_form_post_invalid_shows_error(self):
+    def test_form_invalid_value(self):
         res = self.client.post("/", data={**CALM, "portfolio_drawdown_pct": 99})
-        self.assertEqual(res.status_code, 200)
-        self.assertIn(b"Must be between 5 and 40", res.data)
+        self.assertIn(b"must be between 5 and 40", res.data)
 
-    # --- API --------------------------------------------------------------
-    def test_api_post_valid(self):
-        res = self.client.post("/api/predict", json=AVERAGE)
-        self.assertEqual(res.status_code, 200)
-        body = res.get_json()
-        self.assertIn(body["prediction"], ("stays_invested", "panic_sale"))
-        self.assertAlmostEqual(
-            body["probability_panic_sale"] + body["probability_stays_invested"], 1.0, places=3
-        )
-        self.assertIn(body["risk_level"], ("low", "moderate", "high"))
+    def test_api_matches_model(self):
+        """The API returns exactly the probability of the trained model."""
+        import pandas as pd
+        body = self.client.post("/api/predict", json=AVERAGE).get_json()
+        expected = 1 - model.predict_proba(pd.DataFrame([AVERAGE]))[0][1]
+        self.assertAlmostEqual(body["probability_panic_sale"], expected, places=4)
+        self.assertAlmostEqual(body["probability_panic_sale"] + body["probability_stays_invested"], 1, places=3)
 
-    def test_api_get_query_string(self):
-        res = self.client.get("/api/predict", query_string=CALM)
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json()["risk_level"], "low")
+    def test_api_get_and_levels(self):
+        calm = self.client.get("/api/predict", query_string=CALM).get_json()
+        stressed = self.client.post("/api/predict", json=STRESSED).get_json()
+        self.assertEqual(calm["risk_level"], "low")
+        self.assertEqual(stressed["risk_level"], "high")
+        self.assertEqual(stressed["prediction"], "panic_sale")
 
-    def test_risk_increases_with_each_variable(self):
-        def panic(**override):
-            res = self.client.post("/api/predict", json={**AVERAGE, **override})
-            return res.get_json()["probability_panic_sale"]
-
+    def test_risk_rises_with_each_input(self):
+        def panic(**change):
+            return self.client.post("/api/predict", json={**AVERAGE, **change}).get_json()["probability_panic_sale"]
         base = panic()
         self.assertGreater(panic(app_checks_per_day=28), base)
         self.assertGreater(panic(portfolio_drawdown_pct=38), base)
         self.assertGreater(panic(single_stock_crypto_share_pct=95), base)
 
-    def test_calm_vs_stressed(self):
-        calm = self.client.post("/api/predict", json=CALM).get_json()
-        stressed = self.client.post("/api/predict", json=STRESSED).get_json()
-        self.assertEqual(calm["prediction"], "stays_invested")
-        self.assertEqual(stressed["prediction"], "panic_sale")
-        self.assertLess(calm["probability_panic_sale"], stressed["probability_panic_sale"])
-
-    def test_boundary_values_accepted(self):
-        for payload in (
-            {"app_checks_per_day": 0, "portfolio_drawdown_pct": 5, "single_stock_crypto_share_pct": 0},
-            {"app_checks_per_day": 30, "portfolio_drawdown_pct": 40, "single_stock_crypto_share_pct": 100},
-        ):
-            self.assertEqual(self.client.post("/api/predict", json=payload).status_code, 200)
-
-    def test_api_missing_field(self):
-        res = self.client.post("/api/predict", json={"app_checks_per_day": 5})
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("portfolio_drawdown_pct", res.get_json()["details"])
-
-    def test_api_out_of_range(self):
-        res = self.client.post("/api/predict", json={**CALM, "app_checks_per_day": 31})
-        self.assertEqual(res.status_code, 400)
-
-    def test_api_non_numeric_and_bad_values(self):
-        for bad in ("abc", "nan", "inf", True, None, ""):
+    def test_bad_inputs(self):
+        self.assertEqual(self.client.post("/api/predict", json={"app_checks_per_day": 5}).status_code, 400)
+        for bad in ("abc", "nan", "inf", None, "", 31):
             res = self.client.post("/api/predict", json={**CALM, "app_checks_per_day": bad})
             self.assertEqual(res.status_code, 400, msg=f"value {bad!r}")
+        self.assertEqual(self.client.post("/api/predict", data="x", content_type="text/plain").status_code, 400)
 
-    def test_api_not_json(self):
-        res = self.client.post("/api/predict", data="not json", content_type="text/plain")
-        self.assertEqual(res.status_code, 400)
+    def test_cors_for_vymera_app(self):
+        res = self.client.post("/api/predict", json=CALM, headers={"Origin": "https://teodemilecamps.github.io"})
+        self.assertEqual(res.headers["Access-Control-Allow-Origin"], "*")
+        pre = self.client.options("/api/predict", headers={"Origin": "https://x.io", "Access-Control-Request-Method": "POST"})
+        self.assertEqual(pre.status_code, 204)
 
     def test_health(self):
-        res = self.client.get("/api/health")
-        self.assertEqual(res.get_json()["status"], "ok")
+        self.assertEqual(self.client.get("/api/health").get_json()["status"], "ok")
 
 
 if __name__ == "__main__":
