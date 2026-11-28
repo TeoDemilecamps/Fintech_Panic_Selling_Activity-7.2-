@@ -53,23 +53,24 @@ To test the front end against the local API, open `mvp/index.html?api=http://127
 
 ## Deploy / update on PythonAnywhere (about 10 minutes)
 
-1. **Files tab.** Create the folder `/home/teodemilecamps/vymera-api` and upload every file from this folder, keeping `templates/` and `tests/` as sub-folders. (Or, in a Bash console: `git clone <repo> vymera-api`.)
-2. **Bash console** (once): `cd ~/vymera-api && pip install --user -r requirements.txt`, then `python -m unittest discover -s tests -v`. All 8 tests must pass. If `fintech.joblib` fails to load because of a version difference, run `python fintech.py` to rebuild it with the installed versions (same seed, same model).
-3. **Web tab → Code section:**
-   - **Source code:** `/home/teodemilecamps/vymera-api`  ← this was empty last time
-   - **Working directory:** `/home/teodemilecamps/vymera-api`
-   - **WSGI configuration file:** open it, delete everything, and paste:
-     ```python
-     import sys
-     path = "/home/teodemilecamps/vymera-api"
-     if path not in sys.path:
-         sys.path.insert(0, path)
-     from flask_app import app as application
-     ```
-4. Click **Reload**.
-5. **Test the live version:**
+Deployed on 28 Nov 2026 at `/home/teodemilecamps/vymera-api` and tested end to end with the Vymera app.
+
+1. **Bash console:** `git clone https://github.com/TeoDemilecamps/Fintech_Panic_Selling_Activity-7.2-.git vymera-api && cd vymera-api` (to update later: `cd ~/vymera-api && git pull`).
+2. Still in the console, rebuild the model for PythonAnywhere's pre-installed packages (Flask 3.0, scikit-learn 1.6; no `pip install` needed, which also saves disk quota), then run the tests:
+   `python3.13 fintech.py && python3.13 -m unittest discover -s tests -v` → all 8 tests OK. Same seed, so the same model (coefficients −0.1203, −0.0914, −0.0251).
+3. **Web tab → Code section:** set **Source code** and **Working directory** to `/home/teodemilecamps/vymera-api`.
+4. **WSGI configuration file:** replace its contents with:
+   ```python
+   import sys
+   project_home = "/home/teodemilecamps/vymera-api"
+   if project_home not in sys.path:
+       sys.path.insert(0, project_home)
+   from flask_app import app as application
+   ```
+5. Click **Reload**.
+6. **Test the live version:**
    - https://teodemilecamps.pythonanywhere.com/api/health → `{"status": "ok", ...}`
    - https://teodemilecamps.pythonanywhere.com → the form gives a probability
-   - https://teodemilecamps.github.io/vymera/ → demo panel **6 · Sell-off + panic risk (live API)**. The Panic risk card must say **"● Live prediction from teodemilecamps.pythonanywhere.com"**. If it says "offline copy", the API is not reachable: check the error log on the Web tab.
+   - https://teodemilecamps.github.io/vymera/ → demo panel **6 · Sell-off + panic risk (live API)**: the Panic risk card must say **"● Live prediction from teodemilecamps.pythonanywhere.com"** (62%, High).
 
-Free PythonAnywhere accounts must click **"Run until 3 months from today"** on the Web tab so the app stays online until grading is finished.
+**Keep it online:** free accounts expire after one month. Log in and click **"Run until 1 month from today"** on the Web tab (currently runs until 28 Dec 2026).
